@@ -1,6 +1,24 @@
-import time
 from datetime import datetime
+from http.cookiejar import DefaultCookiePolicy
+import time
 from typing import Dict, List
+
+import requests
+from requests.adapters import HTTPAdapter
+
+_EPOCH = datetime(1970, 1, 1)
+
+
+def create_http_session(pool_connections: int = 16, pool_maxsize: int = 32) -> requests.Session:
+    session = requests.Session()
+    session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    adapter = HTTPAdapter(pool_connections=pool_connections, pool_maxsize=pool_maxsize)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
+http_session = create_http_session()
 
 
 def get_path(event, first_key, *keys):
@@ -8,7 +26,7 @@ def get_path(event, first_key, *keys):
     if keys is None:
         return value
     for key in keys:
-        if key in value:
+        if isinstance(value, dict) and key in value:
             value = value.get(key, {})
         else:
             return None
@@ -16,21 +34,24 @@ def get_path(event, first_key, *keys):
 
 
 def dead_mans_switch(name, url, error) -> List[Dict]:
+    message = f"Failed to fetch data from {url}. {error}"
     return [{
         'alertname': f"Fetch {name} failed",
         'namespace': "Aware",
         'severity': "critical",
-        'message': f"Failed to fetch data from {url}. {error}",
+        'message': message,
         'triggered': time.time(),
-        "cluster": "contoso"
+        "cluster": "contoso",
+        "logs": [message],
     }]
 
 
-def local_to_epoch_time(local_string) -> int:
-    local_string = local_string.split(".", 1)[0].replace("Z", "")
-    utc_dt = datetime.strptime(local_string, '%Y-%m-%dT%H:%M:%S')
-    timestamp = (utc_dt - datetime(1970, 1, 1)).total_seconds()
-    return int(timestamp)
+def local_to_epoch_time(local_string: str) -> int:
+    normalized = local_string.split(".", 1)[0].rstrip("Z")
+    dt = datetime.fromisoformat(normalized)
+    if dt.tzinfo is not None:
+        return int(dt.timestamp())
+    return int((dt - _EPOCH).total_seconds())
 
 
 def truncate_string(string, length=140) -> str:
