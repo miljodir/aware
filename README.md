@@ -53,7 +53,9 @@ The full URL to the Prometheus API to gather alerts from.
 * REQUEST_TIMEOUT (optional, default `5`):  
   Upstream HTTP timeout in seconds.
 * EVENTS_CACHE_TTL (optional, default `10`):  
-  In-memory raw events cache TTL in seconds (`0` disables caching).
+  In-memory events snapshot fresh TTL in seconds (`0` disables caching).
+* EVENTS_STALE_TTL (optional, default `20`):  
+  Maximum age in seconds to serve a stale snapshot immediately while refreshing asynchronously in the background.
 * MAX_WORKERS (optional, default `10`):  
   Maximum concurrent upstream/Loki requests per fetch.
 

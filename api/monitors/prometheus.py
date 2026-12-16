@@ -1,12 +1,32 @@
+import atexit
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Tuple
+import threading
+from typing import Dict, List, Optional, Tuple
 
 from config import Config
 from loggers.loki import get_container_logs
-from utils import (dead_mans_switch, http_session, local_to_epoch_time,
-                   truncate_string)
+from utils import (dead_mans_switch, get_request_timeout, http_session,
+                   local_to_epoch_time, truncate_string)
 
 _DEFAULT_LOGS = ["No logs..."]
+
+_loki_executor_lock = threading.Lock()
+_loki_executor: Optional[ThreadPoolExecutor] = None
+
+
+def _get_loki_executor() -> ThreadPoolExecutor:
+    global _loki_executor
+    executor = _loki_executor
+    if executor is not None:
+        return executor
+    with _loki_executor_lock:
+        if _loki_executor is None:
+            _loki_executor = ThreadPoolExecutor(
+                max_workers=Config.max_workers,
+                thread_name_prefix="loki-fetch",
+            )
+            atexit.register(_loki_executor.shutdown, wait=False)
+        return _loki_executor
 
 
 def _fetch_loki_logs_batch(targets: List[Tuple[str, str]]) -> Dict[Tuple[str, str], List[str]]:
@@ -16,20 +36,19 @@ def _fetch_loki_logs_batch(targets: List[Tuple[str, str]]) -> Dict[Tuple[str, st
         pod, cluster = targets[0]
         return {(pod, cluster): get_container_logs(pod, cluster)}
 
-    max_workers = min(len(targets), Config.max_workers)
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [
-            (target, executor.submit(get_container_logs, target[0], target[1]))
-            for target in targets
-        ]
-        return {target: future.result() for target, future in futures}
+    executor = _get_loki_executor()
+    futures = [
+        (target, executor.submit(get_container_logs, target[0], target[1]))
+        for target in targets
+    ]
+    return {target: future.result() for target, future in futures}
 
 
 def get_prometheus_events() -> List[Dict]:
     try:
         response = http_session.get(
             url=Config.prometheus_api,
-            timeout=Config.request_timeout,
+            timeout=get_request_timeout(Config.request_timeout),
         )
         response.raise_for_status()
         data = response.json()

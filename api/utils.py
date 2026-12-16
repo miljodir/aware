@@ -1,7 +1,7 @@
 from datetime import datetime
 from http.cookiejar import DefaultCookiePolicy
 import time
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -19,6 +19,10 @@ def create_http_session(pool_connections: int = 16, pool_maxsize: int = 32) -> r
 
 
 http_session = create_http_session()
+
+
+def get_request_timeout(read_timeout: float) -> Tuple[float, float]:
+    return (min(2.0, read_timeout), read_timeout)
 
 
 def get_path(event, first_key, *keys):

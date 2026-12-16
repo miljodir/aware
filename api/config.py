@@ -47,4 +47,5 @@ class Config:
     loki_passwd = os.getenv("LOKI_PASSWD")
     request_timeout = _parse_float(os.getenv("REQUEST_TIMEOUT"), default=5.0)
     events_cache_ttl = _parse_float(os.getenv("EVENTS_CACHE_TTL"), default=10.0)
+    events_stale_ttl = _parse_float(os.getenv("EVENTS_STALE_TTL"), default=20.0)
     max_workers = _parse_int(os.getenv("MAX_WORKERS"), default=10, minimum=1)
