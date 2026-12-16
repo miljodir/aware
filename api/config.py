@@ -45,6 +45,8 @@ class Config:
     prometheus_api = os.getenv('PROMETHEUS_API')
     loki_api = os.getenv("LOKI_API")
     loki_passwd = os.getenv("LOKI_PASSWD")
+    loki_lookback_minutes = _parse_int(os.getenv("LOKI_LOOKBACK_MINUTES"), default=60, minimum=1)
+    loki_cache_ttl = _parse_float(os.getenv("LOKI_CACHE_TTL"), default=15.0)
     request_timeout = _parse_float(os.getenv("REQUEST_TIMEOUT"), default=5.0)
     events_cache_ttl = _parse_float(os.getenv("EVENTS_CACHE_TTL"), default=10.0)
     events_stale_ttl = _parse_float(os.getenv("EVENTS_STALE_TTL"), default=20.0)

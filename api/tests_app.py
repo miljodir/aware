@@ -34,21 +34,32 @@ class TestApp(unittest.TestCase):
         self.assertEqual(local_to_epoch_time("2020-11-14T10:28:59.987654Z"), 1605349739)
         self.assertEqual(local_to_epoch_time("2020-11-14T10:28:59+00:00"), 1605349739)
 
-    def test_strip_ansi_escape_and_exact_loki_query(self):
+    def test_strip_ansi_escape_and_bounded_cached_loki_query(self):
         self.assertEqual(strip_ansi_escape("plain log line"), "plain log line")
         self.assertEqual(strip_ansi_escape("\x1b[31merror\x1b[0m"), "error")
 
         with patch("loggers.loki.Config") as loki_cfg, patch("loggers.loki.http_session.get") as loki_get:
             loki_cfg.loki_api = "http://loki.test/query_range"
             loki_cfg.request_timeout = 5.0
+            loki_cfg.loki_lookback_minutes = 30
+            loki_cfg.loki_cache_ttl = 15.0
+            loki_get.return_value = _mock_json_response({
+                "data": {"result": [{"values": [["1", "\x1b[31mboom\x1b[0m"]]}]}
+            })
+
+            lines1 = get_container_logs("my-pod", "p-aks")
+            self.assertEqual(lines1, ["boom"])
+            params = loki_get.call_args.kwargs["params"]
+            self.assertEqual(params["query"], '{cluster="p-aks",pod="my-pod"}')
+            self.assertEqual(int(params["end"]) - int(params["start"]), 30 * 60 * 1_000_000_000)
+
+            # Second call within TTL is served from cache
+            lines2 = get_container_logs("my-pod", "p-aks")
+            self.assertEqual(lines2, ["boom"])
+            self.assertEqual(loki_get.call_count, 1)
+
+            # Empty cluster uses empty regex matcher
             loki_get.return_value = _mock_json_response({"data": {"result": []}})
-
-            get_container_logs("my-pod", "p-aks")
-            self.assertEqual(
-                loki_get.call_args.kwargs["params"]["query"],
-                '{cluster="p-aks",pod="my-pod"}',
-            )
-
             get_container_logs("my-pod", "")
             self.assertEqual(
                 loki_get.call_args.kwargs["params"]["query"],
@@ -255,15 +266,13 @@ class TestApp(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(res.get_json()), 3)
 
-    @patch("monitors.prometheus.get_container_logs")
     @patch("monitors.prometheus.http_session.get")
     @patch("monitors.prometheus.Config")
-    def test_prometheus_deduplicates_and_parallelizes_loki_logs(self, mock_config, prom_get, mock_loki):
+    def test_prometheus_defers_loki_logs_and_attaches_pod(self, mock_config, prom_get):
         mock_config.prometheus_api = "http://prom.test/alerts"
         mock_config.ignore_alert_list = frozenset({"IgnoredAlert"})
         mock_config.loki_api = "http://loki.test/query_range"
         mock_config.request_timeout = 5.0
-        mock_config.max_workers = 4
 
         prom_get.return_value = _mock_json_response({
             "data": {
@@ -274,40 +283,52 @@ class TestApp(unittest.TestCase):
                         "activeAt": "2020-11-14T10:28:59Z",
                     },
                     {
-                        "labels": {"alertname": "Alert1", "cluster": "p-aks", "pod": "pod-a", "severity": "critical"},
-                        "annotations": {"description": "first"},
+                        "labels": {"alertname": "PodAlert", "cluster": "p-aks", "pod": "pod-a", "severity": "critical"},
+                        "annotations": {"description": "pod issue"},
                         "activeAt": "2020-11-14T10:28:59Z",
                     },
                     {
-                        "labels": {"alertname": "Alert2", "cluster": "p-aks", "pod": "pod-a", "severity": "warning"},
-                        "annotations": {"summary": "second"},
-                        "activeAt": "2020-11-14T10:28:59Z",
-                    },
-                    {
-                        "labels": {"alertname": "Alert3", "cluster": "d-aks", "pod": "pod-b", "severity": "warning"},
-                        "annotations": {"summary": "third"},
+                        "labels": {"alertname": "NodeAlert", "cluster": "d-aks", "severity": "warning"},
+                        "annotations": {"summary": "node issue"},
                         "activeAt": "2020-11-14T10:28:59Z",
                     },
                 ]
             }
         })
 
-        barrier = threading.Barrier(2, timeout=2.0)
-
-        def fetch_logs(pod, cluster):
-            barrier.wait()
-            return [f"log for {pod} in {cluster}"]
-
-        mock_loki.side_effect = fetch_logs
-
         events = get_prometheus_events()
-        self.assertEqual(len(events), 3)
-        # pod-a appears twice, so Loki must only be called once per unique (pod, cluster) pair
-        self.assertEqual(mock_loki.call_count, 2)
-        self.assertEqual(events[0]["logs"], ["log for pod-a in p-aks"])
-        self.assertEqual(events[1]["logs"], ["log for pod-a in p-aks"])
-        self.assertIsNot(events[0]["logs"], events[1]["logs"])
-        self.assertEqual(events[2]["logs"], ["log for pod-b in d-aks"])
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["pod"], "pod-a")
+        self.assertNotIn("logs", events[0])
+        self.assertNotIn("pod", events[1])
+        self.assertEqual(events[1]["logs"], ["No logs..."])
+
+    @patch("app.get_container_logs")
+    @patch("app.Config")
+    def test_logs_endpoint_validation_and_etag(self, mock_config, mock_loki):
+        mock_config.loki_api = "http://loki.test/query_range"
+        mock_loki.return_value = ["line 1", "line 2"]
+
+        # Missing or invalid params return 400
+        self.assertEqual(self.client.get("/api/logs").status_code, 400)
+        self.assertEqual(self.client.get('/api/logs?pod=bad"pod&cluster=p-aks').status_code, 400)
+        self.assertEqual(self.client.get("/api/logs?pod=my-pod&cluster=bad}cluster").status_code, 400)
+
+        res = self.client.get("/api/logs?pod=my-pod&cluster=p-aks")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json(), ["line 1", "line 2"])
+        etag = res.headers.get("ETag")
+        self.assertIsNotNone(etag)
+        mock_loki.assert_called_once_with("my-pod", "p-aks")
+
+        res_304 = self.client.get("/api/logs?pod=my-pod&cluster=p-aks", headers={"If-None-Match": etag})
+        self.assertEqual(res_304.status_code, 304)
+
+        # When Loki is not configured, returns default message without calling Loki
+        mock_config.loki_api = None
+        res_disabled = self.client.get("/api/logs?pod=my-pod&cluster=p-aks")
+        self.assertEqual(res_disabled.status_code, 200)
+        self.assertEqual(res_disabled.get_json(), ["No logs..."])
 
     @patch("app.Config")
     @patch("app.get_prometheus_events")

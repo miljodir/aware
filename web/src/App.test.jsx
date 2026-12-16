@@ -7,6 +7,7 @@ function mockFetchResponse(data, ok = true, status = 200) {
     ok,
     status,
     text: () => Promise.resolve(JSON.stringify(data)),
+    json: () => Promise.resolve(data),
   });
 }
 
@@ -122,6 +123,45 @@ describe('App', () => {
     });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(parseSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('lazy-loads pod logs from /api/logs on click and caches them across toggles', async () => {
+    const events = [
+      {
+        cluster: 'p-aks',
+        alertname: 'PodCrashLooping',
+        namespace: 'prod',
+        pod: 'api-pod-1',
+        message: 'Pod restarted',
+        severity: 'critical',
+        triggered: 'Mon, 01 12:00',
+      },
+    ];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      if (url === '/api/events') {
+        return mockFetchResponse(events);
+      }
+      if (url === '/api/logs?cluster=p-aks&pod=api-pod-1') {
+        return mockFetchResponse(['lazy log line 1', 'lazy log line 2']);
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText('PodCrashLooping')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('PodCrashLooping'));
+    expect(await screen.findByText('lazy log line 1')).toBeInTheDocument();
+    expect(screen.getByText('lazy log line 2')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Collapsing and re-expanding uses cached logs without re-fetching
+    fireEvent.click(screen.getByText('PodCrashLooping'));
+    fireEvent.click(screen.getByText('PodCrashLooping'));
+    expect(screen.getByText('lazy log line 1')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('displays error message when fetch fails while preserving initial white background', async () => {

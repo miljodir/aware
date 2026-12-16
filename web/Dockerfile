@@ -7,15 +7,15 @@ RUN npm ci --no-fund --no-audit
 COPY index.html /code/
 COPY public /code/public
 COPY src /code/src
-COPY vite.config.mjs vitest.setup.js /code/
+COPY sws.toml vite.config.mjs vitest.setup.js /code/
 
-RUN npm run build
+RUN npm run build && chmod -R a+rX /code/dist && chmod 0644 /code/sws.toml
 
-FROM node:lts-alpine
-WORKDIR /code
+FROM ghcr.io/static-web-server/static-web-server:2
 
-RUN npm install -g serve@14.2.4 --no-fund --no-audit
-COPY --from=build /code/dist /code/dist
+COPY --from=build /code/dist /srv/www
+COPY --from=build /code/sws.toml /etc/sws.toml
 
+USER 1000:3000
 EXPOSE 3000
-CMD ["serve", "-s", "dist", "-l", "3000"]
+CMD ["-w", "/etc/sws.toml"]

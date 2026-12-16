@@ -6,13 +6,15 @@ import gzip
 import hashlib
 import hmac
 import json
+import re
 import threading
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from flask import Flask, Response, abort, request
 
 from config import Config
+from loggers.loki import clear_logs_cache, get_container_logs
 from monitors.external import clear_external_cache, get_exported_events
 from monitors.prometheus import get_prometheus_events
 
@@ -21,12 +23,14 @@ app = Flask(__name__)
 # Order clusters so that prod comes on top and dev on bottom (reverse=True).
 CLUSTER_ORDER = {"d": 0, "t": 1, "r": 2, "p": 3}
 GZIP_MIN_BYTES = 512
+_LABEL_VALUE_RE = re.compile(r"^[a-zA-Z0-9._:/-]{1,253}$")
+_CLUSTER_VALUE_RE = re.compile(r"^[a-zA-Z0-9._:/-]{0,253}$")
 
 
 class _EncodedPayload:
     __slots__ = ("body", "etag", "_gzip_body", "_gzip_lock")
 
-    def __init__(self, data: List[Dict]) -> None:
+    def __init__(self, data: Any) -> None:
         self.body = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         self.etag = hashlib.blake2b(self.body, digest_size=16).hexdigest()
         self._gzip_body: Optional[bytes] = None
@@ -96,6 +100,7 @@ def clear_events_cache() -> None:
         _cache_generation += 1
         _snapshot = None
     clear_external_cache()
+    clear_logs_cache()
 
 
 def _fetch_raw_events() -> List[Dict]:
@@ -235,6 +240,19 @@ def _make_json_response(payload: _EncodedPayload) -> Response:
 @app.route('/api/events', methods=['GET'])
 def events():
     return _make_json_response(_get_snapshot().events_payload)
+
+
+@app.route('/api/logs', methods=['GET'])
+def logs():
+    pod = (request.args.get("pod") or "").strip()
+    cluster = (request.args.get("cluster") or "").strip()
+    if not _LABEL_VALUE_RE.match(pod) or not _CLUSTER_VALUE_RE.match(cluster):
+        return abort(400)
+
+    if not Config.loki_api:
+        return _make_json_response(_EncodedPayload(["No logs..."]))
+
+    return _make_json_response(_EncodedPayload(get_container_logs(pod, cluster)))
 
 
 # Protected endpoint

@@ -8,9 +8,9 @@ package-mode = false
 [tool.poetry.dependencies]
 python = ">=3.8,<4.0"
 flask = ">=3.0,<4.0"
-gunicorn = ">=23.0,<24.0"
 requests = ">=2.32,<3.0"
 urllib3 = ">=2.2,<3.0"
+waitress = ">=3.0,<4.0"
 
 [build-system]
 requires = ["poetry-core>=1.9.0"]

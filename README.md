@@ -13,11 +13,15 @@ The background change color to the most severe event.
 
 ## API Endpoints
 
-The API exposes two endpoints (`/api/events`, and `/api/exports`).
+The API exposes three endpoints (`/api/events`, `/api/logs`, and `/api/exports`).
 
 ### /api/events GET
 
 Returns a list of alerts sorted on time first triggered. Aggregated from all configured alerting API's. (Currently supports Prometheus ^2.15)
+
+### /api/logs GET
+
+Fetches recent pod logs on demand from Loki (`GET /api/logs?cluster=<cluster>&pod=<pod>`), bounded by `LOKI_LOOKBACK_MINUTES` and cached briefly in memory.
 
 ### /api/exports GET
 
@@ -57,7 +61,11 @@ The full URL to the Prometheus API to gather alerts from.
 * EVENTS_STALE_TTL (optional, default `20`):  
   Maximum age in seconds to serve a stale snapshot immediately while refreshing asynchronously in the background.
 * MAX_WORKERS (optional, default `10`):  
-  Maximum concurrent upstream/Loki requests per fetch.
+  Maximum concurrent upstream requests per fetch.
+* LOKI_LOOKBACK_MINUTES (optional, default `60`):  
+  Lookback window in minutes for on-demand Loki log queries.
+* LOKI_CACHE_TTL (optional, default `15`):  
+  In-memory TTL in seconds for `/api/logs` responses (`0` disables caching).
 
 ## Front end
 

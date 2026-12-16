@@ -1,0 +1,23 @@
+[general]
+host = "0.0.0.0"
+port = 3000
+root = "/srv/www"
+page-fallback = "/srv/www/index.html"
+compression = true
+cache-control-headers = true
+directory-listing = false
+log-level = "warn"
+
+[advanced]
+
+[[advanced.headers]]
+source = "/assets/**"
+headers = { Cache-Control = "public, max-age=31536000, immutable" }
+
+[[advanced.headers]]
+source = "/"
+headers = { Cache-Control = "no-cache" }
+
+[[advanced.headers]]
+source = "**/*.html"
+headers = { Cache-Control = "no-cache" }
