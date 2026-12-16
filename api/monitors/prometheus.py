@@ -1,47 +1,10 @@
-import atexit
-from concurrent.futures import ThreadPoolExecutor
-import threading
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 
 from config import Config
-from loggers.loki import get_container_logs
 from utils import (dead_mans_switch, get_request_timeout, http_session,
                    local_to_epoch_time, truncate_string)
 
 _DEFAULT_LOGS = ["No logs..."]
-
-_loki_executor_lock = threading.Lock()
-_loki_executor: Optional[ThreadPoolExecutor] = None
-
-
-def _get_loki_executor() -> ThreadPoolExecutor:
-    global _loki_executor
-    executor = _loki_executor
-    if executor is not None:
-        return executor
-    with _loki_executor_lock:
-        if _loki_executor is None:
-            _loki_executor = ThreadPoolExecutor(
-                max_workers=Config.max_workers,
-                thread_name_prefix="loki-fetch",
-            )
-            atexit.register(_loki_executor.shutdown, wait=False)
-        return _loki_executor
-
-
-def _fetch_loki_logs_batch(targets: List[Tuple[str, str]]) -> Dict[Tuple[str, str], List[str]]:
-    if not targets:
-        return {}
-    if len(targets) == 1:
-        pod, cluster = targets[0]
-        return {(pod, cluster): get_container_logs(pod, cluster)}
-
-    executor = _get_loki_executor()
-    futures = [
-        (target, executor.submit(get_container_logs, target[0], target[1]))
-        for target in targets
-    ]
-    return {target: future.result() for target, future in futures}
 
 
 def get_prometheus_events() -> List[Dict]:
@@ -60,29 +23,13 @@ def get_prometheus_events() -> List[Dict]:
     if not isinstance(ignored, (set, frozenset)):
         ignored = frozenset(ignored)
 
-    filtered = [
-        alert for alert in data['data']['alerts']
-        if alert.get('labels', {}).get('alertname') not in ignored
-    ]
-
     loki_enabled = bool(Config.loki_api)
-    unique_loki_targets: List[Tuple[str, str]] = []
-    if loki_enabled:
-        seen = set()
-        for alert in filtered:
-            labels = alert.get("labels") or {}
-            pod = labels.get("pod")
-            if pod:
-                target = (pod, labels.get("cluster") or "")
-                if target not in seen:
-                    seen.add(target)
-                    unique_loki_targets.append(target)
-
-    logs_by_target = _fetch_loki_logs_batch(unique_loki_targets)
-
     events = []
-    for alert in filtered:
+    for alert in data['data']['alerts']:
         labels = alert.get("labels") or {}
+        if labels.get('alertname') in ignored:
+            continue
+
         annotations = alert.get("annotations") or {}
         message = (
             annotations["description"]
@@ -93,20 +40,20 @@ def get_prometheus_events() -> List[Dict]:
         if cluster is None:
             cluster = ""
 
-        pod = labels.get("pod")
-        logs = (
-            list(logs_by_target[(pod, cluster)])
-            if loki_enabled and pod
-            else list(_DEFAULT_LOGS)
-        )
-        events.append({
+        event = {
             'alertname': labels.get('alertname'),
             'namespace': labels.get('namespace'),
             'severity': labels.get('severity'),
             'message': truncate_string(message),
             'triggered': local_to_epoch_time(alert['activeAt']),
             "cluster": cluster,
-            "logs": logs,
-        })
+        }
+        pod = labels.get("pod")
+        if loki_enabled and pod:
+            event["pod"] = pod
+        else:
+            event["logs"] = list(_DEFAULT_LOGS)
+
+        events.append(event)
 
     return events
