@@ -1,11 +1,5 @@
-import React, { useState } from 'react';
-import styled from 'styled-components';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import './style.css';
-const NoEventsContainer = styled.div`
-  display: flex;
-  height: 100%;
-  align-items: center;
-`;
 
 export function getBackgroundColor(severity) {
   switch (severity) {
@@ -22,28 +16,30 @@ export function getBackgroundColor(severity) {
   }
 }
 
-
-function EventRow({ event }) {
+const EventRow = memo(function EventRow({ event }) {
   const [logsVisible, setLogsVisible] = useState(false);
   const background = getBackgroundColor(event.severity);
+  const toggleLogs = useCallback(() => {
+    setLogsVisible((visible) => !visible);
+  }, []);
+  const rowStyle = useMemo(() => ({ cursor: 'pointer', background }), [background]);
+  const logRowStyle = useMemo(() => ({ background, borderTop: 'none' }), [background]);
+  const logs = event.logs ?? [];
 
   return (
     <>
-      <tr
-        onClick={() => setLogsVisible(!logsVisible)}
-        style={{ cursor: 'pointer', background }}
-      >
-        <td className='bold' data-label="Cluster">{event.cluster}</td>
+      <tr onClick={toggleLogs} style={rowStyle}>
+        <td className="bold" data-label="Cluster">{event.cluster}</td>
         <td data-label="Alertname">{event.alertname}</td>
-        <td className='bold' data-label="Namespace">{event.namespace}</td>
+        <td className="bold" data-label="Namespace">{event.namespace}</td>
         <td data-label="Message">{event.message}</td>
-        <td className='bold' data-label="Triggered">{event.triggered}</td>
+        <td className="bold" data-label="Triggered">{event.triggered}</td>
       </tr>
       {logsVisible ? (
-        <tr style={{ background, borderTop: 'none' }}>
+        <tr style={logRowStyle}>
           <td colSpan={5}>
             <div className="logRow">
-              {event.logs.map((line, index) => (
+              {logs.map((line, index) => (
                 <div key={`${event.alertname}-log-${index}`}>{line}</div>
               ))}
             </div>
@@ -52,13 +48,26 @@ function EventRow({ event }) {
       ) : null}
     </>
   );
-}
+});
 
-function EventContainer({ events }) {
+const EventContainer = memo(function EventContainer({ events }) {
+  const keyedEvents = useMemo(() => {
+    const seen = new Map();
+    return events.map((event) => {
+      const baseKey = `${event.cluster ?? ''}|${event.namespace ?? ''}|${event.alertname ?? ''}|${event.triggered ?? ''}|${event.message ?? ''}`;
+      const count = seen.get(baseKey) ?? 0;
+      seen.set(baseKey, count + 1);
+      return {
+        key: count === 0 ? baseKey : `${baseKey}|${count}`,
+        event,
+      };
+    });
+  }, [events]);
+
   return events.length === 0 ? (
-    <NoEventsContainer>
+    <div className="noEventsContainer">
       <h2>Everything is probably alright</h2>
-    </NoEventsContainer>
+    </div>
   ) : (
     <div style={{ overflow: 'auto' }}>
       <table>
@@ -66,22 +75,19 @@ function EventContainer({ events }) {
           <tr id="eventContainer">
             <th className="cluster">Cluster</th>
             <th>Alertname</th>
-            <th className='ns'>Namespace</th>
-            <th className='message'>Message</th>
+            <th className="ns">Namespace</th>
+            <th className="message">Message</th>
             <th className="triggered">Triggered</th>
           </tr>
         </thead>
         <tbody>
-          {events.map((event) => (
-            <EventRow
-              key={`${event.cluster}-${event.alertname}-${event.triggered}`}
-              event={event}
-            />
+          {keyedEvents.map(({ key, event }) => (
+            <EventRow key={key} event={event} />
           ))}
         </tbody>
       </table>
     </div>
   );
-}
+});
 
 export default EventContainer;

@@ -17,7 +17,7 @@ The API exposes two endpoints (`/api/events`, and `/api/exports`).
 
 ### /api/events GET
 
-Returns a list of alerts sorted on time first triggered. Aggregated from all configured alerting API's. (Currently suppport Sensu Go-^5.17 and Prometheus ^2.15 )
+Returns a list of alerts sorted on time first triggered. Aggregated from all configured alerting API's. (Currently supports Prometheus ^2.15)
 
 ### /api/exports GET
 
@@ -44,16 +44,20 @@ All configuration is loaded from environment variabled.
 * PROMETHEUS_API  
 The full URL to the Prometheus API to gather alerts from.  
 (e.g. http://prometheus-operator-prometheus.monitoring:9090/api/v1/alerts;  Here it points to a Kubernetes service in the 'monitoring' namespace.)
-* SENSU_API:  
-  The full url to a Sensu Go api
 * IMPORT_URLS:  
   A string with several ";" separated URL's to import Aware-API standard alerts from.
-* SENSU_KEY:  
-The API-Key to the configured Sensu backend.  
 * EXPORT_SECRET:  
   The key that clients will need to provide to Authenticate with the `/api/exports` endpoint.
 * IGNORE_PROMETHEUS_ALERTS:  
-  A string with several ";" separated Prometheus AlertNames to be ignored.
+  A string with several "," separated Prometheus AlertNames to be ignored.
+* REQUEST_TIMEOUT (optional, default `5`):  
+  Upstream HTTP timeout in seconds.
+* EVENTS_CACHE_TTL (optional, default `10`):  
+  In-memory events snapshot fresh TTL in seconds (`0` disables caching).
+* EVENTS_STALE_TTL (optional, default `20`):  
+  Maximum age in seconds to serve a stale snapshot immediately while refreshing asynchronously in the background.
+* MAX_WORKERS (optional, default `10`):  
+  Maximum concurrent upstream/Loki requests per fetch.
 
 ## Front end
 
@@ -63,5 +67,5 @@ Refetches all alerts every 30 seconds.
 
 ## Limitations
 
-* Only supports one of each Sensu and Prometheus backends.
+* Only supports one Prometheus backend.
 * Only one export api-key.
